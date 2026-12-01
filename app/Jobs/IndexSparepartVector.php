@@ -2,7 +2,7 @@
 
 namespace App\Jobs;
 
-use App\Models\Sparepart;
+use App\Models\SparepartImage;
 use App\Services\ResnetServiceClient;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -10,11 +10,10 @@ use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Storage;
 
 /**
- * Mengekstrak vektor fitur ResNet50 dari gambar utama sebuah sparepart dan
- * menyimpannya ke ChromaDB — DIJALANKAN DI BACKGROUND (queue), sehingga
+ * Mengekstrak fitur dari satu gambar sparepart dan menyimpannya ke kedua
+ * indeks FAISS menggunakan primary key SparepartImage.id — DIJALANKAN DI BACKGROUND, sehingga
  * request HTTP `store()`/`update()` tidak lagi menunggu proses berat ini.
  *
  * Alur:
@@ -32,45 +31,54 @@ class IndexSparepartVector implements ShouldQueue
     public int $backoff = 15;
 
     public function __construct(
-        public int $sparepartId,
+        public int $imageId,
         public string $imagePath
     ) {
     }
 
     public function handle(ResnetServiceClient $client): void
     {
-        $sparepart = Sparepart::find($this->sparepartId);
-
-        if (!$sparepart) {
-            Log::warning("IndexSparepartVector: sparepart #{$this->sparepartId} tidak ditemukan, indexing dilewati.");
+        $image = SparepartImage::with('sparepart')->find($this->imageId);
+        if (!$image || !$image->sparepart) {
+            Log::warning("IndexSparepartVector: gambar #{$this->imageId} tidak ditemukan, indexing dilewati.");
             return;
         }
 
         $absoluteImagePath = storage_path('app/public/' . $this->imagePath);
-
-        if (!file_exists($absoluteImagePath)) {
-            Log::error("IndexSparepartVector: file gambar tidak ditemukan untuk sparepart #{$this->sparepartId}: {$absoluteImagePath}");
-            $sparepart->update(['is_indexed' => false]);
+        if (!is_file($absoluteImagePath)) {
+            Log::error("IndexSparepartVector: file gambar #{$this->imageId} tidak ditemukan: {$absoluteImagePath}");
+            $image->sparepart->update(['is_indexed' => false]);
             return;
         }
 
-        $result = $client->indexImage($absoluteImagePath, $this->sparepartId);
-
+        $result = $client->indexImage($absoluteImagePath, $image->id);
         if ($result['success']) {
-            $sparepart->update([
+            $image->sparepart->update([
                 'is_indexed' => true,
                 'vector_path' => $this->imagePath,
             ]);
-
-            Log::info("IndexSparepartVector: SUCCESS untuk sparepart #{$this->sparepartId}.");
+            $otherImages = SparepartImage::where('sparepart_id', $image->sparepart_id)
+                ->where('id', '!=', $image->id)
+                ->get();
+            foreach ($otherImages as $otherImage) {
+                $otherPath = storage_path('app/public/' . $otherImage->path);
+                if (!is_file($otherPath)) {
+                    continue;
+                }
+                $otherResult = $client->indexImage($otherPath, $otherImage->id);
+                if (!$otherResult['success']) {
+                    throw new \RuntimeException(
+                        "Indexing gagal untuk image_id #{$otherImage->id}: {$otherResult['message']}"
+                    );
+                }
+            }
+            Log::info("IndexSparepartVector: SUCCESS untuk image_id #{$image->id}.");
             return;
         }
 
-        // Gagal: pastikan flag false dan lempar exception agar queue retry.
-        $sparepart->update(['is_indexed' => false]);
-
+        $image->sparepart->update(['is_indexed' => false]);
         throw new \RuntimeException(
-            "IndexSparepartVector gagal untuk sparepart #{$this->sparepartId}: {$result['message']}"
+            "IndexSparepartVector gagal untuk image_id #{$this->imageId}: {$result['message']}"
         );
     }
 
@@ -79,8 +87,11 @@ class IndexSparepartVector implements ShouldQueue
      */
     public function failed(\Throwable $exception): void
     {
-        Log::error("IndexSparepartVector PERMANENT FAILURE untuk sparepart #{$this->sparepartId}: " . $exception->getMessage());
+        Log::error("IndexSparepartVector PERMANENT FAILURE untuk image #{$this->imageId}: " . $exception->getMessage());
 
-        Sparepart::whereKey($this->sparepartId)->update(['is_indexed' => false]);
+        $image = SparepartImage::with('sparepart')->find($this->imageId);
+        if ($image && $image->sparepart) {
+            $image->sparepart->update(['is_indexed' => false]);
+        }
     }
 }

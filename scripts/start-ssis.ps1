@@ -3,9 +3,9 @@ Set-Location (Split-Path -Parent $PSScriptRoot)
 
 $services = @(
     @{
-        Name = 'Python ResNet service'
+        Name = 'Python FAISS service'
         File = Join-Path (Get-Location) 'venv-tf\Scripts\python.exe'
-        Arguments = @('scripts\resnet_service.py')
+        Arguments = @('scripts\faiss_service.py')
     },
     @{
         Name = 'Laravel queue worker'
@@ -28,7 +28,7 @@ $processes = @()
 
 try {
     foreach ($service in $services) {
-        if ($service.Name -eq 'Python ResNet service') {
+        if ($service.Name -eq 'Python FAISS service') {
             if (-not (Test-Path $service.File)) {
                 throw "Python virtual environment not found: $($service.File)"
             }
@@ -49,19 +49,20 @@ try {
         }
     }
 
-    Write-Host '[SSIS] Waiting for Python ResNet service (up to 180 seconds)...' -ForegroundColor Yellow
-    $resnetReady = $false
+    Write-Host '[SSIS] Waiting for Python FAISS service (up to 180 seconds)...' -ForegroundColor Yellow
+    $faissReady = $false
     for ($i = 0; $i -lt 180; $i++) {
-        $pythonProcess = $processes | Where-Object { $_.Name -eq 'Python ResNet service' } | Select-Object -First 1
+        $pythonProcess = $processes | Where-Object { $_.Name -eq 'Python FAISS service' } | Select-Object -First 1
         if ($pythonProcess.Process.HasExited) {
-            throw 'Python ResNet service exited before becoming ready. Check Python dependencies and service output above.'
+            throw 'Python FAISS service exited before becoming ready. Check Python dependencies and service output above.'
         }
 
         try {
             $health = Invoke-RestMethod -Uri 'http://127.0.0.1:5005/health' -TimeoutSec 2
             if ($health.status -eq 'ok') {
-                $resnetReady = $true
-                Write-Host "[SSIS] Python service ready; indexed vectors: $($health.indexed)" -ForegroundColor Green
+                $faissReady = $true
+                Write-Host "[SSIS] Python FAISS service ready; index vectors: ResNet=$($health.indexes.resnet), MobileNet=$($health.indexes.mobilenet)" -ForegroundColor Green
+      
                 break
             }
         }
@@ -70,8 +71,8 @@ try {
         }
     }
 
-    if (-not $resnetReady) {
-        throw 'Python service did not become ready within 180 seconds.'
+    if (-not $faissReady) {
+        throw 'Python FAISS service did not become ready within 180 seconds.'
     }
 
     Write-Host '[SSIS] All services are running. Open http://127.0.0.1:8000' -ForegroundColor Green

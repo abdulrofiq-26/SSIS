@@ -33,12 +33,15 @@ return [
 
     /*
     |--------------------------------------------------------------------------
-    | ResNet50 Python Service (CBIR)
+    | Python FAISS Service (CBIR)
     |--------------------------------------------------------------------------
-    | Upstream service Python yang memuat model ResNet50 & ChromaDB sekali di
-    | memori, sehingga pencarian gambar tidak perlu cold-start TensorFlow lagi.
+    | Upstream service Python yang memuat ResNet50 dan MobileNetV3Small beserta
+    | index FAISS terpisah untuk operasi indexing dan image search.
     */
     'resnet' => [
+        'url' => env('PY_SERVICE_URL', 'http://127.0.0.1:5005'),
+    ],
+    'faiss' => [
         'url' => env('PY_SERVICE_URL', 'http://127.0.0.1:5005'),
     ],
 

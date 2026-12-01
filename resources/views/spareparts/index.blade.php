@@ -23,7 +23,16 @@
     table.dataTable td:nth-child(2) { max-width: 100px; } /* Kode Barang */
     table.dataTable td:nth-child(3) { max-width: 180px; } /* Nama Barang */
     table.dataTable td { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; word-wrap: break-word; }
-    .sparepart-img { max-height: 50px; max-width: 80px; object-fit: contain; }
+    /* Kolom gambar: izinkan konten gambar muncul, tidak dipotong */
+    table.dataTable td.col-gambar { overflow: visible; white-space: normal; padding: 4px 6px; }
+    .sparepart-img {
+        height: 48px;
+        width: 72px;
+        object-fit: cover;
+        border-radius: 4px;
+        border: 1px solid #dee2e6;
+        display: block;
+    }
 </style>
 @endsection
 
@@ -73,7 +82,7 @@
                     <th>Kategori</th>
                     <th>Stok</th>
                     <th>Lokasi</th>
-                    <th width="40px">Gambar</th>
+                    <th width="90px">Gambar</th>
                     <th width="40px" data-priority="3">Aksi</th>
                 </tr>
             </thead>
@@ -262,16 +271,16 @@
                 },
                 {
                     // 7. Kolom Gambar (custom)
-                    data: 'gambar', // 'gambar' dari Controller
+                    data: 'gambar', // URL lengkap dari Controller (Storage::url)
                     name: 'gambar',
                     render: function (data, type, row, meta) {
                         if (data) {
-                            return `<img src="{{ asset('storage') }}/` + data + `" alt="` + row.nama_barang + `" class="sparepart-img">`;
-                        } else {
-                            return '<span class="text-muted">No Img</span>';
+                            // data sudah berupa URL lengkap dari server
+                            return '<img src="' + data + '" class="sparepart-img">';
                         }
+                        return '<span class="text-muted small">No Img</span>';
                     },
-                    className: "text-center",
+                    className: "text-center col-gambar",
                     orderable: false,
                     searchable: false
                 },

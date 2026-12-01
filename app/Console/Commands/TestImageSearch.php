@@ -2,7 +2,7 @@
 
 namespace App\Console\Commands;
 
-use App\Models\Sparepart;
+use App\Models\SparepartImage;
 use App\Services\ResnetServiceClient;
 use Illuminate\Console\Command;
 
@@ -23,19 +23,20 @@ class TestImageSearch extends Command
             return self::FAILURE;
         }
 
-        // Ambil gambar pertama dari sparepart #1 sebagai query.
-        $sparepart = Sparepart::with('images')->find(1);
-        if (!$sparepart || !$sparepart->images->first()) {
+        // Ambil gambar pertama yang tersedia sebagai query.
+        $image = SparepartImage::whereHas('sparepart')->first();
+        if (!$image) {
             $this->error('Tidak ada gambar untuk dijadikan query.');
             return self::FAILURE;
         }
 
-        $imagePath = storage_path('app/public/' . $sparepart->images->first()->path);
+        $imagePath = storage_path('app/public/' . $image->path);
         $this->info('2) Query image: ' . $imagePath);
 
         $result = $client->search($imagePath, 5);
         $this->line('   Search success: ' . ($result['success'] ? 'YES' : 'NO'));
-        $this->line('   Raw IDs: ' . implode(', ', $result['ids']));
+        $this->line('   Raw image IDs: ' . implode(', ', $result['ids']));
+        $this->line('   FAISS latency: ' . ($result['latency_ms'] ?? 'n/a') . ' ms');
 
         if (!$result['success'] || empty($result['ids'])) {
             $this->error('Pencarian gagal / kosong: ' . $result['message']);
@@ -43,14 +44,15 @@ class TestImageSearch extends Command
         }
 
         $ids = array_map('intval', $result['ids']);
-        $products = Sparepart::with(['brand', 'category', 'images'])
-            ->whereIn('id', $ids)
-            ->orderByRaw('FIELD(id, ' . implode(',', $ids) . ')')
-            ->get();
+        $images = SparepartImage::with(['sparepart.brand', 'sparepart.category'])
+            ->whereIn('id', $ids)->get()->keyBy('id');
 
-        $this->info('3) Sparepart ditemukan dari MySQL: ' . $products->count());
-        foreach ($products as $index => $p) {
-            $this->line('   ' . ($index + 1) . '. #' . $p->id . ' — ' . $p->nama_barang);
+        $this->info('3) Gambar ditemukan dari MySQL: ' . $images->count());
+        foreach ($ids as $rank => $imageId) {
+            $matchedImage = $images->get($imageId);
+            if ($matchedImage) {
+                $this->line('   ' . ($rank + 1) . '. image #' . $matchedImage->id . ' — ' . ($matchedImage->sparepart->nama_barang ?? 'N/A'));
+            }
         }
 
         $this->newLine();

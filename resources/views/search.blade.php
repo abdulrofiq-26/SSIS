@@ -202,6 +202,41 @@
       border: 1px solid rgba(65,84,241,.35); background: #fff;
     }
     .ssis-upload-preview span { max-width: min(70vw, 360px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    /* ---- Gambar query yang dicari: tetap tampil di halaman hasil ---- */
+    .ssis-query-card {
+      display: flex; align-items: center; gap: 1rem;
+      padding: .85rem 1rem; margin-bottom: 1.25rem;
+      border-radius: 16px;
+      border: 1px solid rgba(65,84,241,.28);
+      background: rgba(65,84,241,.05);
+    }
+    html.dark-mode .ssis-query-card {
+      border-color: rgba(120,140,255,.35);
+      background: rgba(65,84,241,.12);
+    }
+    .ssis-query-thumb {
+      flex: 0 0 auto;
+      width: 92px; height: 92px;
+      border-radius: 12px; overflow: hidden;
+      background: #fff; border: 1px solid rgba(65,84,241,.25);
+      display: flex; align-items: center; justify-content: center;
+    }
+    .ssis-query-thumb img { width: 100%; height: 100%; object-fit: cover; }
+    .ssis-query-info { min-width: 0; }
+    .ssis-query-label {
+      display: block; font-size: .72rem; font-weight: 700;
+      letter-spacing: .6px; text-transform: uppercase;
+      color: var(--text); opacity: .75; margin-bottom: .2rem;
+    }
+    .ssis-query-name {
+      display: block; font-weight: 700; color: var(--heading); font-size: .95rem;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    @media (max-width: 575.98px) {
+      .ssis-query-card { gap: .75rem; padding: .7rem .8rem; }
+      .ssis-query-thumb { width: 68px; height: 68px; }
+    }
     html.dark-mode .ssis-upload-preview { color: var(--heading); }
     html.dark-mode .ssis-search-card .alert-warning,
     html.dark-mode .ssis-search-card .alert-danger { color: #f0d99b; }
@@ -362,6 +397,13 @@
                            ================================================================ --}}
                       <form action="{{ route('search.image') }}" method="POST" enctype="multipart/form-data" id="image-search-form">
                           @csrf
+                          <div class="mb-3">
+                              <label for="model-choice" class="form-label">Model pencarian gambar</label>
+                              <select name="model_choice" id="model-choice" class="form-select" aria-label="Pilih model pencarian gambar">
+                                  <option value="resnet" @selected(($model_choice ?? 'resnet') === 'resnet')>ResNet-50</option>
+                                  <option value="mobilenet" @selected(($model_choice ?? 'resnet') === 'mobilenet')>MobileNetV3</option>
+                              </select>
+                          </div>
                           @if ($errors->has('image') || $errors->has('image_search'))
                               <div class="alert alert-danger text-center mb-3" role="alert">
                                   <i class="bi bi-exclamation-triangle-fill me-2"></i>
@@ -420,6 +462,22 @@
                                 @endphp
                                 @if($isImageSearch)
                                     {{-- =========================================================
+                                         GAMBAR QUERY YANG DICARI.
+                                         Thumbnail diisi oleh JavaScript dari data URL yang
+                                         disimpan saat upload (localStorage), sehingga gambar
+                                         yang dicari tetap terlihat di halaman hasil.
+                                         ========================================================= --}}
+                                    <div class="ssis-query-card" id="ssis-query-card" hidden>
+                                        <div class="ssis-query-thumb">
+                                            <img id="ssis-query-image" alt="Gambar yang dicari">
+                                        </div>
+                                        <div class="ssis-query-info">
+                                            <span class="ssis-query-label">Gambar yang Anda cari</span>
+                                            <span class="ssis-query-name" id="ssis-query-name">Gambar pencarian</span>
+                                        </div>
+                                    </div>
+
+                                    {{-- =========================================================
                                          HASIL PENCARIAN GAMBAR: kartu grid.
                                          Urutan sudah dari paling mirip; item paling kiri
                                          adalah kandidat dengan kemiripan tertinggi.
@@ -427,16 +485,21 @@
                                     <h4 class="ssis-results-heading">
                                         <i class="bi bi-images"></i>
                                         Hasil Pencarian Gambar
-                                        <span class="ssis-results-count">{{ $results['spareparts']->count() }} hasil</span>
+                                        <span class="ssis-results-count">{{ ($ranked_images ?? collect())->count() }} hasil</span>
                                     </h4>
+                                    <p class="text-muted mb-3">
+                                        Waktu Pencarian FAISS: {{ isset($latency_ms) ? number_format((float) $latency_ms, 4) : 'N/A' }} ms
+                                        <span class="ms-2">Model: {{ ($model_used ?? 'resnet') === 'mobilenet' ? 'MobileNetV3' : 'ResNet-50' }}</span>
+                                    </p>
 
-                                    @if($results['spareparts']->count() > 0)
+                                    @if(($ranked_images ?? collect())->count() > 0)
                                     <div class="ssis-card-grid">
-                                        @foreach ($results['spareparts'] as $index => $sparepart)
+                                        @foreach ($ranked_images as $index => $imageRecord)
                                             @php
-                                                $mainImage = $sparepart->images->first();
-                                                $score = $sparepart->similarity_score ?? null;
-                                                $scoreDisplay = $score !== null ? number_format($score, 0) : null;
+                                                $sparepart = $imageRecord->sparepart;
+                                                $mainImage = $imageRecord;
+                                                $score = $imageRecord->faiss_distance;
+                                                $scoreDisplay = $score !== null ? number_format((float) $score, 4) : null;
 
                                                 // Siapkan data untuk modal (disusun di PHP agar Blade
                                                 // tidak bingung dengan nested bracket di dalam @json).
@@ -464,7 +527,8 @@
                                                     'stok'      => $sparepart->jumlah_stok,
                                                     'satuan'    => $sparepart->jumlah_satuan,
                                                     'deskripsi' => $sparepart->deskripsi,
-                                                    'score'     => $score,
+                                                    'score'     => null,
+                                                    'faiss_distance' => $score,
                                                     'gambar'    => $validImages,
                                                 ];
                                             @endphp
@@ -513,13 +577,10 @@
                                                     </ul>
                                                 </div>
 
-                                                {{-- Skor kemiripan --}}
+                                                {{-- FAISS distance adalah squared L2, bukan persentase kemiripan. --}}
                                                 @if($scoreDisplay !== null)
                                                 <div class="ssis-match-score">
-                                                    <span class="ssis-match-score-value">{{ $scoreDisplay }} %</span>
-                                                    <div class="ssis-match-bar">
-                                                        <div class="ssis-match-bar-fill" style="width: {{ max(0, min(100, (float) $score)) }}%;"></div>
-                                                    </div>
+                                                    <span class="ssis-match-score-value">FAISS distance: {{ $scoreDisplay }}</span>
                                                 </div>
                                                 @endif
                                             </button>
@@ -528,7 +589,7 @@
                                     @else
                                         <div class="alert alert-warning text-center mt-4" role="alert">
                                             <i class="bi bi-exclamation-triangle me-2"></i>
-                                            Tidak ada sparepart mirip yang ditemukan. Coba gambar lain.
+                                            Tidak ada gambar mirip yang ditemukan. Coba gambar lain.
                                         </div>
                                     @endif
                                 @else
@@ -654,8 +715,10 @@
                                         @endforeach
                                     </ul>
                                 @endif
-                                {{-- 3. Tampilkan Pesan Jika Tidak Ada Hasil --}}
-                                @if(isset($results) && !empty($query) && $results['spareparts']->count() === 0 && (!isset($results['brands']) || $results['brands']->count() === 0))
+                                {{-- 3. Tampilkan Pesan Jika Tidak Ada Hasil (khusus pencarian TEKS) --}}
+                                {{-- Pencarian gambar sudah punya pesan kosongnya sendiri di blok atas,
+                                     dan $query bernilai "Pencarian Gambar" sehingga tidak boleh masuk sini. --}}
+                                @if(!$isImageSearch && isset($results) && !empty($query) && $results['spareparts']->count() === 0 && (!isset($results['brands']) || $results['brands']->count() === 0))
                                     <div class="alert alert-warning text-center mt-5" role="alert">
                                         <i class="bi bi-exclamation-triangle me-2"></i> Maaf, tidak ditemukan hasil untuk "<strong>{{ $query }}</strong>". Coba kata kunci lain atau unggah foto lainnya.
                                     </div>
@@ -770,6 +833,57 @@
         const cameraInput = document.getElementById('camera-input');
         const form = document.getElementById('image-search-form');
 
+        // Kunci localStorage untuk menyimpan gambar query. WAJIB dideklarasikan
+        // sebelum dipakai: kalau diletakkan setelah handleFileSelection, akses
+        // `const` ini terkena temporal dead zone dan melempar ReferenceError,
+        // sehingga gambar tidak pernah tersimpan dan hilang setelah submit.
+        const LAST_IMAGE_KEY = 'ssis-last-image-search';
+
+        /**
+         * Simpan gambar query + nama file agar tetap tampil di halaman hasil.
+         * Data URL besar bisa melewati kuota localStorage (~5 MB), jadi bila gagal
+         * gambar diperkecil bertahap; bila masih gagal dipakai sessionStorage.
+         */
+        function saveQueryImage(name, dataUrl) {
+            const payload = JSON.stringify({ name: name, dataUrl: dataUrl });
+            try {
+                localStorage.setItem(LAST_IMAGE_KEY, payload);
+                return Promise.resolve();
+            } catch (e) {
+                // Lanjut ke pengecilan gambar.
+            }
+
+            return new Promise(function (resolve) {
+                const img = new Image();
+                img.onload = function () {
+                    const maxSide = 640;
+                    const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+                    const canvas = document.createElement('canvas');
+                    canvas.width = Math.round(img.width * scale);
+                    canvas.height = Math.round(img.height * scale);
+                    canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+
+                    let shrunk;
+                    try {
+                        shrunk = canvas.toDataURL('image/jpeg', 0.82);
+                    } catch (err) {
+                        resolve();
+                        return;
+                    }
+
+                    const smallPayload = JSON.stringify({ name: name, dataUrl: shrunk });
+                    try {
+                        localStorage.setItem(LAST_IMAGE_KEY, smallPayload);
+                    } catch (err) {
+                        try { sessionStorage.setItem(LAST_IMAGE_KEY, smallPayload); } catch (err2) {}
+                    }
+                    resolve();
+                };
+                img.onerror = function () { resolve(); };
+                img.src = dataUrl;
+            });
+        }
+
         function handleFileSelection(event) {
             if (event.target.files.length > 0) {
                 const selectedFile = event.target.files[0];
@@ -806,17 +920,13 @@
                 };
 
                 // Simpan salinan lokal untuk mempertahankan pratinjau pada halaman hasil.
+                // saveQueryImage() mengecilkan gambar bila melebihi kuota penyimpanan,
+                // sehingga gambar query tetap tampil meski file aslinya besar.
                 const fileReader = new FileReader();
                 fileReader.onload = function (loadEvent) {
-                    try {
-                        localStorage.setItem(lastImageKey, JSON.stringify({
-                            name: selectedFile.name,
-                            dataUrl: loadEvent.target.result
-                        }));
-                    } catch (e) {
-                        // Kalau file terlalu besar, pratinjau pilihan tetap terlihat sebelum submit.
-                    }
-                    window.setTimeout(submitImageSearch, 350);
+                    saveQueryImage(selectedFile.name, loadEvent.target.result).then(function () {
+                        window.setTimeout(submitImageSearch, 350);
+                    });
                 };
                 fileReader.onerror = function () {
                     window.setTimeout(submitImageSearch, 350);
@@ -827,21 +937,52 @@
 
         // Bila server mengembalikan hasil pencarian, pertahankan thumbnail foto
         // yang dicari di halaman hasil setelah navigasi/reload.
-        const lastImageKey = 'ssis-last-image-search';
         const lastImagePreview = document.getElementById('ssis-upload-preview');
         const lastImageElement = document.getElementById('ssis-upload-preview-image');
         const lastImageName = document.getElementById('ssis-upload-preview-name');
-        if (lastImagePreview && lastImageElement && lastImageName) {
+
+        function readLastImage() {
+            const raw = localStorage.getItem(LAST_IMAGE_KEY) || sessionStorage.getItem(LAST_IMAGE_KEY);
+            if (!raw) return null;
             try {
-                const previousImage = localStorage.getItem(lastImageKey);
-                if (previousImage) {
-                    const parsedImage = JSON.parse(previousImage);
-                    lastImageElement.src = parsedImage.dataUrl;
-                    lastImageName.textContent = parsedImage.name || 'Gambar pencarian';
-                    lastImagePreview.hidden = false;
-                }
+                return JSON.parse(raw);
             } catch (e) {
-                localStorage.removeItem(lastImageKey);
+                try { localStorage.removeItem(LAST_IMAGE_KEY); } catch (err) {}
+                try { sessionStorage.removeItem(LAST_IMAGE_KEY); } catch (err) {}
+                return null;
+            }
+        }
+
+        // 1) Tampilkan kembali gambar pilihan di form pencarian.
+        if (lastImagePreview && lastImageElement && lastImageName) {
+            const savedImage = readLastImage();
+            if (savedImage && savedImage.dataUrl) {
+                lastImageElement.src = savedImage.dataUrl;
+                lastImageName.textContent = savedImage.name || 'Gambar pencarian';
+                lastImagePreview.hidden = false;
+            }
+        }
+
+        // 2) Tampilkan gambar yang dicari pada blok hasil pencarian gambar.
+        //    Tanpa ini, foto query tidak terlihat sama sekali setelah submit.
+        const queryCard = document.getElementById('ssis-query-card');
+        const queryImage = document.getElementById('ssis-query-image');
+        const queryName = document.getElementById('ssis-query-name');
+        if (queryCard && queryImage && queryName) {
+            const savedImage = readLastImage();
+            if (savedImage && savedImage.dataUrl) {
+                queryImage.src = savedImage.dataUrl;
+                queryName.textContent = savedImage.name || 'Gambar pencarian';
+                queryCard.hidden = false;
+            } else {
+                // Tidak ada salinan lokal (mis. localStorage diblokir/hapus cache):
+                // tetap gunakan thumbnail hasil teratas sebagai acuan visual.
+                const bestMatchImage = document.querySelector('.ssis-match-card.is-best-match .ssis-match-img img');
+                if (bestMatchImage && bestMatchImage.getAttribute('src')) {
+                    queryImage.src = bestMatchImage.getAttribute('src');
+                    queryName.textContent = 'Gambar pencarian';
+                    queryCard.hidden = false;
+                }
             }
         }
 
@@ -897,6 +1038,9 @@
             wrap.hidden = false;
         }
 
+        // Halaman ini hasil pencarian GAMBAR? Kalau ya, gambar query harus tetap ada.
+        const isImageResultPage = @json($is_image_search ?? false);
+
         // Pencarian kata kunci menggantikan pencarian gambar sebelumnya.
         const textForm = document.querySelector('.ssis-search-form');
         if (textForm) {
@@ -904,7 +1048,7 @@
                 const input = textForm.querySelector('input[name="search_query"]');
                 const q = input ? input.value.trim() : '';
                 if (!q) return;
-                try { localStorage.removeItem(lastImageKey); } catch (e) {}
+                try { localStorage.removeItem(LAST_IMAGE_KEY); } catch (e) {}
                 if (lastImagePreview) lastImagePreview.hidden = true;
 
                 let items = getHistory().filter(function (x) {
@@ -915,15 +1059,16 @@
             });
         }
 
-        // Bila halaman hasil menampilkan query teks, bersihkan pratinjau gambar lama
-        // (termasuk saat halaman hasil di-refresh).
+        // Bersihkan pratinjau gambar lama HANYA bila halaman ini hasil pencarian TEKS.
+        // Penting: pada hasil pencarian gambar `$query` berisi "Pencarian Gambar", jadi
+        // tanpa pengecualian ini gambar query akan terhapus setiap kali halaman dimuat.
         const currentQuery = @json($query ?? null);
-        const isResultPage = @json(isset($results) && !empty($query));
-        if (isResultPage && currentQuery) {
-            try { localStorage.removeItem(lastImageKey); } catch (e) {}
+        const isTextResultPage = @json(isset($results) && !empty($query)) && !isImageResultPage;
+        if (isTextResultPage && currentQuery) {
+            try { localStorage.removeItem(LAST_IMAGE_KEY); } catch (e) {}
             if (lastImagePreview) lastImagePreview.hidden = true;
-        }
-        if (isResultPage && currentQuery) {
+            if (queryCard) queryCard.hidden = true;
+
             let items = getHistory().filter(function (x) {
                 return String(x).toLowerCase() !== String(currentQuery).toLowerCase();
             });

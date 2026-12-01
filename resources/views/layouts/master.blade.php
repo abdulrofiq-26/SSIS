@@ -1,6 +1,11 @@
 <!DOCTYPE html>
 <html lang="{{ str_replace('_', '-', app()->getLocale()) }}" class="light-style layout-navbar-fixed layout-menu-fixed" dir="ltr"
-    data-theme="theme-default" data-assets-path="{{asset('assets/')}}/" data-template="vertical-menu-template">
+    data-theme="theme-default" data-assets-path="{{asset('assets/')}}/" data-template="vertical-menu-template"
+    data-ssis-app-theme-script="{{ asset('assets/js/ssis-app-theme.js') }}"
+    data-ssis-theme-base="{{ rtrim(asset(''), '/') }}/"
+    data-ssis-theme-version="{{ @filemtime(public_path('assets/css/ssis-app-dark.css')) ?: '1' }}"
+    data-ssis-theme-css="assets/css/ssis-app-dark.css"
+    data-ssis-theme-template="vertical-menu-template">
 <head>
     <meta charset="utf-8" />
     <meta name="viewport"
@@ -13,6 +18,19 @@
     <!-- Favicon -->
     <link rel="icon" type="image/x-icon" href="{{asset('assets/img/favicon.ico')}}" />
     <link rel="shortcut icon" href="{{asset('assets/img/favicon.ico')}}" type="image/x-icon">
+    <!-- SSIS: terapkan tema tersimpan SEBELUM render (anti-FOUC), sama seperti
+         halaman publik welcome/search/login. Script tema layout aplikasi
+         dimuat di akhir body (layouts/script). -->
+    <script>
+        (function () {
+            try {
+                var saved = localStorage.getItem('ssis-theme');
+                if (saved === 'dark' || (!saved && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+                    document.documentElement.classList.add('dark-mode');
+                }
+            } catch (e) {}
+        })();
+    </script>
     @include('layouts.css')
     @yield('style')
 </head>
@@ -50,6 +68,8 @@
     <!-- Plugin used-->
     <script type="text/javascript">
     </script>
+    <!-- SSIS Theme: selaraskan tombol tema navbar dengan tema halaman publik -->
+    <script src="{{ asset('assets/js/ssis-app-theme.js') }}"></script>
 </body>
 
 </html>

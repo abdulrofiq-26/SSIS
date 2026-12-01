@@ -2,7 +2,7 @@
 
 namespace App\Console\Commands;
 
-use App\Models\Sparepart;
+use App\Models\SparepartImage;
 use App\Services\ResnetServiceClient;
 use Illuminate\Console\Command;
 
@@ -14,33 +14,37 @@ class DebugRenderedImageSearch extends Command
 
     public function handle(ResnetServiceClient $client): int
     {
-        $sp = Sparepart::with('images')->whereHas('images')->first();
-        $img = storage_path('app/public/' . $sp->images->first()->path);
-
-        $result = $client->search($img, 8);
-        $ids = array_map('intval', $result['ids']);
-        $scores = $result['scores'] ?? [];
-
-        $products = Sparepart::with(['brand', 'category', 'images'])
-            ->whereIn('id', $ids)
-            ->orderByRaw('FIELD(id, ' . implode(',', $ids) . ')')
-            ->get();
-
-        $scoreById = [];
-        foreach ($ids as $i => $id) {
-            $scoreById[$id] = $scores[$i] ?? null;
+        $queryImage = SparepartImage::whereHas('sparepart')->first();
+        if (!$queryImage) {
+            $this->error('Tidak ada gambar yang dapat digunakan sebagai query.');
+            return self::FAILURE;
         }
+        $img = storage_path('app/public/' . $queryImage->path);
 
-        $this->info('Urutan hasil (paling mirip = paling kiri):');
-        foreach ($products as $i => $p) {
-            $score = $scoreById[$p->id] ?? null;
-            $label = $i === 0 ? ' <== PALING MIRIP' : '';
+        $result = $client->searchImage($img, 'resnet', 8);
+        if (!$result['success']) {
+            $this->error($result['message'] ?? 'Pencarian gagal.');
+            return self::FAILURE;
+        }
+        $rankedResults = $result['results'] ?? [];
+        $ids = array_map(fn ($item) => (int) $item['image_id'], $rankedResults);
+        $images = empty($ids) ? collect() : SparepartImage::with(['sparepart.brand', 'sparepart.category'])
+            ->whereIn('id', $ids)->get()->keyBy('id');
+
+        $this->info('Urutan hasil FAISS (distance squared L2, lebih kecil lebih dekat):');
+        $this->line('Latency: ' . ($result['latency_ms'] ?? 'n/a') . ' ms');
+        foreach ($rankedResults as $rank => $item) {
+            $matchedImage = $images->get((int) $item['image_id']);
+            if (!$matchedImage) {
+                continue;
+            }
+            $label = $rank === 0 ? ' <== TERDEKAT' : '';
             $this->line(sprintf(
-                '  %d. #%d %-30s  %s%%%s',
-                $i + 1,
-                $p->id,
-                $p->nama_barang,
-                $score !== null ? number_format($score, 1) : 'n/a',
+                '  %d. image #%d / sparepart: %-30s distance=%s%s',
+                $rank + 1,
+                $matchedImage->id,
+                $matchedImage->sparepart->nama_barang ?? 'N/A',
+                number_format((float) $item['distance'], 4),
                 $label
             ));
         }

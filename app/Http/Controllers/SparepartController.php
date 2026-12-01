@@ -62,10 +62,10 @@ class SparepartController extends Controller
             ->addColumn('stok', function ($sparepart) {
                 return $sparepart->jumlah_stok . ' ' . $sparepart->jumlah_satuan;
             })
-            // Kolom Gambar (Hanya ambil path gambar pertama)
+            // Kolom Gambar (Hanya ambil URL gambar pertama)
             ->addColumn('gambar', function ($sparepart) {
                 $mainImage = $sparepart->images->first();
-                return $mainImage ? $mainImage->path : null;
+                return $mainImage ? Storage::disk('public')->url($mainImage->path) : null;
             })
             // REK 6: Kolom status indexing vektor (tampil ke user, tidak silent fail)
             ->addColumn('indexed', function ($sparepart) {
@@ -113,10 +113,8 @@ class SparepartController extends Controller
 
             $sparepart->refresh();
 
-            $mainImage = $sparepart->images()->orderBy('order', 'asc')->first();
-            if ($mainImage) {
-                // REK 1: Indexing dijalankan di BACKGROUND (queue), TIDAK memblokir request.
-                IndexSparepartVector::dispatch($sparepart->id, $mainImage->path);
+            foreach ($sparepart->images as $image) {
+                IndexSparepartVector::dispatch($image->id, $image->path);
             }
         }
 
@@ -174,10 +172,8 @@ class SparepartController extends Controller
 
             $sparepart->refresh();
 
-            $mainImage = $sparepart->images()->orderBy('order', 'asc')->first();
-            if ($mainImage) {
-                // REK 1: Indexing di background (queue), tidak memblokir request.
-                IndexSparepartVector::dispatch($sparepart->id, $mainImage->path);
+            foreach ($sparepart->images as $image) {
+                IndexSparepartVector::dispatch($image->id, $image->path);
             }
         }
         
@@ -191,34 +187,18 @@ class SparepartController extends Controller
     {
         try {
             $sparepartId = $image->sparepart_id;
-            $isMainImage = $image->sparepart
-                && $image->sparepart->images()->orderBy('order', 'asc')->first()?->id === $image->id;
-
+            $deleteResult = app(ResnetServiceClient::class)->deleteImage($image->id);
+            if (!$deleteResult['success']) {
+                Log::warning("FAISS vector deletion failed for image #{$image->id}: {$deleteResult['message']}");
+            }
             if (Storage::disk('public')->exists($image->path)) {
                 Storage::disk('public')->delete($image->path);
             }
             $image->delete();
 
-            // REK 4 & 6: Sinkronkan ulang vektor bila gambar utama dihapus.
             $sparepart = Sparepart::find($sparepartId);
-            if ($sparepart) {
-                $nextMainImage = $sparepart->images()->orderBy('order', 'asc')->first();
-
-                if ($isMainImage) {
-                    if ($nextMainImage) {
-                        // Masih ada gambar lain -> index ulang gambar utama yang baru.
-                        $sparepart->update(['is_indexed' => false]);
-                        IndexSparepartVector::dispatch($sparepart->id, $nextMainImage->path);
-                    } else {
-                        // Tidak ada gambar tersisa -> hapus vektor lama dari ChromaDB.
-                        try {
-                            app(ResnetServiceClient::class)->deleteVector($sparepart->id);
-                        } catch (\Throwable $e) {
-                            Log::warning('Gagal menghapus vektor ChromaDB (deleteImage) #' . $sparepart->id . ': ' . $e->getMessage());
-                        }
-                        $sparepart->update(['is_indexed' => false, 'vector_path' => null]);
-                    }
-                }
+            if ($sparepart && !$sparepart->images()->exists()) {
+                $sparepart->update(['is_indexed' => false, 'vector_path' => null]);
             }
 
             return response()->json(['success' => true, 'message' => 'Gambar berhasil dihapus.', 'imageId' => $image->id]);
@@ -239,22 +219,20 @@ class SparepartController extends Controller
         }
 
         try {
-            // REK 4: Hapus vektor terkait dari ChromaDB via Python service.
-            try {
-                app(ResnetServiceClient::class)->deleteVector($sparepart->id);
-            } catch (\Throwable $e) {
-                Log::warning('Gagal menghapus vektor ChromaDB untuk sparepart #' . $sparepart->id . ': ' . $e->getMessage());
-            }
+
 
             // Hapus file vektor .pkl (legacy) bila ada
             if ($sparepart->vector_path && Storage::disk('public')->exists($sparepart->vector_path)) {
                 Storage::disk('public')->delete($sparepart->vector_path);
             }
 
-            // Hapus semua gambar terkait
+            // Hapus vector, file, dan record masing-masing gambar.
             $sparepart->images->each(function ($image) {
+                $deleteResult = app(ResnetServiceClient::class)->deleteImage($image->id);
+                if (!$deleteResult['success']) {
+                    Log::warning("Gagal menghapus FAISS vector untuk image #{$image->id}: {$deleteResult['message']}");
+                }
                 Storage::disk('public')->delete($image->path);
-                // Hapus record gambar (jika model SparepartImage tidak di-cascade delete)
                 $image->delete();
             });
 

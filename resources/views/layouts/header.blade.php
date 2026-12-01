@@ -18,11 +18,15 @@
         <!-- /Search -->
         <ul class="navbar-nav flex-row align-items-center ms-auto">
             <!-- Style Switcher -->
-          <li class="nav-item dropdown-style-switcher dropdown me-2 me-xl-0">
-            <a class="nav-link dropdown-toggle hide-arrow" href="javascript:void(0);" data-bs-toggle="dropdown">
-              <i class='bx bx-sm'></i>
+          <li class="nav-item dropdown-style-switcher dropdown me-2 me-xl-0" id="ssis-theme-toggle">
+            <a class="nav-link dropdown-toggle hide-arrow" href="javascript:void(0);" data-bs-toggle="dropdown"
+              aria-label="Change theme" title="Change theme">
+              <i class='bx bx-moon bx-sm'></i>
             </a>
-            <ul class="dropdown-menu dropdown-menu-end dropdown-styles">
+            {{-- Dropdown dibangun oleh ssis-app-theme.js (bukan main.js bawaan
+                 template) agar tema tersinkron dengan halaman publik dan
+                 tidak memicu reload halaman saat berganti tema. --}}
+            <ul class="dropdown-menu dropdown-menu-end dropdown-styles" id="ssis-theme-menu">
               <li>
                 <a class="dropdown-item" href="javascript:void(0);" data-theme="light">
                   <span class="align-middle"><i class='bx bx-sun me-2'></i>Light</span>

@@ -16,6 +16,8 @@ class SparepartImage extends Model
         'order',
     ];
 
+
+
     // Relasi: Satu gambar dimiliki oleh satu Sparepart
     public function sparepart(): BelongsTo
     {
